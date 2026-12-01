@@ -30,14 +30,16 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel, Q
                                QMessageBox, QProgressDialog, QPushButton, QScrollArea,
                                QSizePolicy, QSlider, QVBoxLayout, QWidget)
 
+import calques
 import moteur
 import theme as t
 import video
-from composants import Curseur, Galerie, Interrupteur, Liste, Nuancier, Section, Vignette
+from composants import (Curseur, Galerie, Interrupteur, Liste, ListeCalques, MiniCurseur, Nuancier,
+                        Section, Vignette)
 
 DOSSIER = t.DOSSIER
 NOM = "Crunch Crab"
-VERSION = "1.2.0"
+VERSION = "2.0.0"
 MAC = t.MAC
 WINDOWS = t.WINDOWS
 
@@ -69,7 +71,13 @@ ASTUCES = [
     "Ctrl + molette pour zoomer sur les pixels.",
     "« Répartir sur la palette » fait des bichromies super facilement.",
     "le tri de pixels rend bien autour de 40 %.",
-    f"garde tes looks préférés avec {CMD}S, comme ça tu les retrouves quand tu veux.",
+    f"garde tes looks préférés avec ⌥{CMD}S, comme ça tu les retrouves quand tu veux."
+    if MAC else "garde tes looks préférés avec Ctrl+Alt+S, comme ça tu les retrouves quand tu veux.",
+    f"crée un calque ({MAJ_CMD}N) et peins où il s'applique : le reste de l'image reste intact.",
+    "la baguette magique (W) prend d'un clic toute une zone de couleur, le ciel par exemple.",
+    f"{CMD}S garde tout ton travail, calques et masques compris, dans un fichier .crunch.",
+    "« Appliquer à tout un dossier » (menu Fichier) traite des dizaines d'images d'un coup.",
+    "au zoom 8× et plus, une grille montre chaque pixel. Pratique pour les retouches fines.",
     "les flèches à côté de la méthode et de la palette les font défiler une à une.",
 ]
 
@@ -115,6 +123,28 @@ STYLES = {
                     "taille_pixel": 4, "saturation": 140, "contraste": 15},
     "Fraise lait": {"palette_nom": "Fraise lait", "carte_degrade": True, "algorithme": "Fan",
                     "taille_pixel": 2, "lueur": 25, "grain": 10},
+    "Saturnes Vapor": {"palette_nom": "Saturnes Vapor", "carte_degrade": True,
+                       "algorithme": "Bruit bleu", "taille_pixel": 2, "aberration": 30,
+                       "lueur": 25, "scanlines": 20},
+    "Néon nuit": {"palette_nom": "Néon nuit", "algorithme": "Bayer 4×4", "taille_pixel": 2,
+                  "contours_neon": 80, "lueur": 30, "contraste": 10},
+    "Terminal ASCII": {"palette_nom": "Phosphore vert", "algorithme": "Aucun (seuil)",
+                       "taille_pixel": 1, "ascii": 10, "ascii_couleur": False, "lueur": 35,
+                       "scanlines": 25, "contraste": 20},
+    "Quadrichromie": {"palette_nom": "Encre & papier", "algorithme": "Quadrichromie (CMJN)",
+                      "taille_pixel": 1, "taille_motif": 6, "grain": 6, "vibrance": 30},
+    "Peinture": {"palette_nom": "Coucher de soleil", "carte_degrade": True,
+                 "algorithme": "Aucun (seuil)", "taille_pixel": 1, "peinture": 90, "clarte": 30},
+    "Mosaïque": {"palette_nom": "PICO-8", "algorithme": "Aucun (seuil)", "taille_pixel": 1,
+                 "mosaique_hex": 10, "vibrance": 40},
+    "Pellicule 8 mm": {"palette_nom": "Sépia", "algorithme": "Bruit bleu", "taille_pixel": 2,
+                       "pellicule": 60, "vignette": 50, "grain": 25, "flou": 12},
+    "Fantôme": {"palette_nom": "Abysses", "algorithme": "Atkinson (Mac classique)",
+                "taille_pixel": 2, "echos": 75, "lueur": 30},
+    "Désintégration": {"palette_nom": "Néon", "algorithme": "Floyd-Steinberg", "taille_pixel": 2,
+                       "dispersion": 85, "contraste": 15},
+    "Caméra thermique": {"palette_nom": "Thermique", "carte_degrade": True,
+                         "algorithme": "Bayer 8×8", "taille_pixel": 2, "flou": 20},
 }
 
 # Ce que le dé a le droit de toucher, et jusqu'où
@@ -122,7 +152,9 @@ HASARD_EFFETS = {"glitch": 50, "blocs": 45, "etirement": 30, "aberration": 60,
                  "decalage_rvb": 6, "bavure": 70, "lueur": 50, "fuite_lumiere": 60,
                  "scanlines": 60, "grille": 40, "courbure": 40, "vignette": 60, "grain": 30,
                  "ondulation": 40, "tri_pixels": 50, "encrage": 70, "bande_vhs": 50,
-                 "jpeg": 60}
+                 "jpeg": 60, "echos": 50, "dispersion": 40, "contours_neon": 60, "peinture": 60,
+                 "flou_mouvement": 40, "entrelacement": 50, "pellicule": 50, "clarte": 50,
+                 "vibrance": 50}
 
 PALETTE_GRIS = "Niveaux de gris"
 PALETTE_AUTO = "Auto (depuis l'image)"
@@ -227,7 +259,16 @@ def recadrer(src, w, h):
 
 class Vue(QWidget):
     fichierDepose = Signal(str)
+    # Signaux des outils de masque (coordonnées en pixels de l'image)
+    debutTrait = Signal(bool)
+    traitMasque = Signal(float, float, float, float)
+    finTrait = Signal()
+    formeMasque = Signal(str, float, float, float, float, bool)
+    clicBaguette = Signal(float, float, bool)
+    recadrage = Signal(float, float, float, float)
+    survol = Signal(float, float)
     RAYON = 18
+    OUTILS_GLISSER = ("rectangle", "ellipse", "degrade", "recadrer")
 
     def __init__(self):
         super().__init__()
@@ -249,6 +290,15 @@ class Vue(QWidget):
         self._minuteur_message = QTimer(self, interval=40)
         self._minuteur_message.timeout.connect(self._tic_message)
         self._reduites = {}       # images déjà réduites à la taille d'affichage (voir _a_afficher)
+        self.outil = "main"
+        self.taille_base = None   # (largeur, hauteur) de l'image de travail, en pixels
+        self.rayon = 20           # rayon du pinceau, en pixels de l'image
+        self.masque_image = None  # QImage teintée qui montre où l'effet ne s'applique pas
+        self.voir_masque = False
+        self._glisse = None       # (outil, point de départ, point actuel, ajouter) pendant un tracé
+        self._dernier = None
+        self._pos = None          # position de la souris dans la vue (pour le curseur rond)
+        self.setMouseTracking(True)
 
     def definir(self, image, originale=None):
         self.image = QPixmap.fromImage(vers_qimage(image)) if image is not None else None
@@ -326,9 +376,14 @@ class Vue(QWidget):
             cible = self._cible()
             img = self._a_afficher("image", self.image, cible)
             p.drawPixmap(cible, img, QRectF(img.rect()))
+            if self.voir_masque and self.masque_image is not None and not self.comparer:
+                p.drawImage(cible, self.masque_image)
+            self._grille_pixels(p, cible)
             self._reperes(p, cible)
             if self.comparer and self.originale is not None:
                 self._comparaison(p, cible)
+            else:
+                self._apercu_outil(p, cible)
         if self._survol:
             self._cadre_depot(p)
         if self._message:
@@ -337,6 +392,90 @@ class Vue(QWidget):
         p.setPen(QPen(QColor(t.BORD), 1))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(contour)
+
+    def _grille_pixels(self, p, cible):
+        """Au fort zoom, une grille fine montre chaque pixel : pratique pour les retouches précises."""
+        e = cible.width() / max(1, self.image.width())
+        if e < 8:
+            return
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        p.setPen(QPen(QColor(255, 255, 255, 26), 1))
+        x0 = max(cible.left(), 0.0)
+        x1 = min(cible.right(), float(self.width()))
+        y0 = max(cible.top(), 0.0)
+        y1 = min(cible.bottom(), float(self.height()))
+        i = int((x0 - cible.left()) // e)
+        while cible.left() + i * e <= x1:
+            x = cible.left() + i * e
+            p.drawLine(QPointF(x, y0), QPointF(x, y1))
+            i += 1
+        j = int((y0 - cible.top()) // e)
+        while cible.top() + j * e <= y1:
+            y = cible.top() + j * e
+            p.drawLine(QPointF(x0, y), QPointF(x1, y))
+            j += 1
+        p.restore()
+
+    def _vers_ecran(self, x, y):
+        cible = self._cible()
+        w, h = self.taille_base or (self.image.width(), self.image.height())
+        return QPointF(cible.left() + x / w * cible.width(), cible.top() + y / h * cible.height())
+
+    def _vers_image(self, pos):
+        cible = self._cible()
+        w, h = self.taille_base or (self.image.width(), self.image.height())
+        return ((pos.x() - cible.left()) / max(1e-6, cible.width()) * w,
+                (pos.y() - cible.top()) / max(1e-6, cible.height()) * h)
+
+    def _apercu_outil(self, p, cible):
+        """Ce que l'outil va faire : forme en pointillés, cadre de recadrage, curseur du pinceau."""
+        p.save()
+        if self._glisse is not None and self._glisse[0] in self.OUTILS_GLISSER:
+            outil, (xa, ya), (xb, yb), ajouter = self._glisse
+            a, b = self._vers_ecran(xa, ya), self._vers_ecran(xb, yb)
+            r = QRectF(a, b).normalized()
+            if outil == "recadrer":
+                dehors = QPainterPath()
+                dehors.addRect(cible)
+                dedans = QPainterPath()
+                dedans.addRect(r)
+                p.fillPath(dehors.subtracted(dedans), QColor(6, 5, 8, 170))
+                p.setPen(QPen(QColor(t.TEXTE), 1.2))
+                p.drawRect(r)
+                for k in (1, 2):  # règle des tiers
+                    p.setPen(QPen(QColor(255, 255, 255, 60), 1))
+                    p.drawLine(QPointF(r.left() + r.width() * k / 3, r.top()),
+                               QPointF(r.left() + r.width() * k / 3, r.bottom()))
+                    p.drawLine(QPointF(r.left(), r.top() + r.height() * k / 3),
+                               QPointF(r.right(), r.top() + r.height() * k / 3))
+                w, h = self.taille_base or (0, 0)
+                self._pastille(p, QRectF(r.left(), r.top() - 28, 96, 22),
+                               f"{abs(int(xb - xa))}×{abs(int(yb - ya))}")
+            elif outil == "degrade":
+                p.setPen(QPen(QColor(t.TEXTE), 1.5, Qt.PenStyle.DashLine))
+                p.drawLine(a, b)
+                p.setBrush(t.degrade(QRectF(a, b)))
+                p.drawEllipse(a, 5, 5)
+                p.setBrush(QColor(t.FOND))
+                p.drawEllipse(b, 5, 5)
+            else:
+                stylo = QPen(QColor(t.TEXTE) if ajouter else QColor(t.ACCENT), 1.4, Qt.PenStyle.DashLine)
+                p.setPen(stylo)
+                p.setBrush(QColor(255, 91, 58, 30))
+                if outil == "ellipse":
+                    p.drawEllipse(r)
+                else:
+                    p.drawRect(r)
+        if self.outil in ("pinceau", "gomme") and self._pos is not None:
+            w = (self.taille_base or (self.image.width(), 0))[0]
+            rayon = self.rayon * cible.width() / max(1, w)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(0, 0, 0, 160), 2.5))
+            p.drawEllipse(self._pos, rayon, rayon)
+            p.setPen(QPen(QColor(t.TEXTE) if self.outil == "pinceau" else QColor(t.ACCENT_CLAIR), 1.2))
+            p.drawEllipse(self._pos, rayon, rayon)
+        p.restore()
 
     def _reperes(self, p, cible):
         """Traits de coupe aux quatre coins, comme sur une épreuve d'imprimerie."""
@@ -468,13 +607,65 @@ class Vue(QWidget):
         p.drawText(QRectF(0, self.height() - 30, self.width(), 18), Qt.AlignmentFlag.AlignCenter,
                    self.astuce[0].upper() + self.astuce[1:])
 
-    # --- Navigation : glisser pour déplacer (ou bouger le séparateur), pincer pour zoomer
+    # --- Navigation : glisser pour déplacer (ou bouger le séparateur), pincer pour zoomer.
+    #     Avec un outil de masque : peindre, tracer une forme, cliquer à la baguette, recadrer.
+    def _outil_actif(self):
+        return self.image is not None and not self.comparer and self.outil != "main"
+
+    def definir_outil(self, outil):
+        self.outil = outil
+        self._glisse = None
+        self.setCursor(Qt.CursorShape.OpenHandCursor if outil == "main" else
+                       Qt.CursorShape.BlankCursor if outil in ("pinceau", "gomme") else
+                       Qt.CursorShape.CrossCursor)
+        self.update()
+
     def mousePressEvent(self, e):
         self._souris = e.position()
         if self.comparer and self.image is not None:
             self._bouger_coupe(e.position().x())
+            return
+        bouton_milieu = e.button() == Qt.MouseButton.MiddleButton
+        if not self._outil_actif() or bouton_milieu or e.button() != Qt.MouseButton.LeftButton:
+            return
+        self._souris = None  # pas de déplacement de l'image pendant un tracé
+        x, y = self._vers_image(e.position())
+        # Alt (⌥) inverse l'outil : retirer au lieu d'ajouter
+        ajouter = not (e.modifiers() & Qt.KeyboardModifier.AltModifier)
+        if self.outil in ("pinceau", "gomme"):
+            ajouter = ajouter if self.outil == "pinceau" else not ajouter
+            self._glisse = (self.outil, (x, y), (x, y), ajouter)
+            self._dernier = (x, y)
+            self.debutTrait.emit(ajouter)
+            self.traitMasque.emit(x, y, x, y)
+        elif self.outil == "baguette":
+            self.clicBaguette.emit(x, y, ajouter)
+        else:
+            self._glisse = (self.outil, (x, y), (x, y), ajouter)
+        self.update()
 
     def mouseMoveEvent(self, e):
+        self._pos = e.position()
+        if self.image is not None:
+            x, y = self._vers_image(e.position())
+            w, h = self.taille_base or (self.image.width(), self.image.height())
+            self.survol.emit(x, y) if 0 <= x < w and 0 <= y < h else self.survol.emit(-1, -1)
+        if self._glisse is not None:
+            x, y = self._vers_image(e.position())
+            outil, debut, _, ajouter = self._glisse
+            if e.modifiers() & Qt.KeyboardModifier.ShiftModifier and outil in ("rectangle", "ellipse",
+                                                                               "recadrer"):
+                cote = max(abs(x - debut[0]), abs(y - debut[1]))  # Maj : carré ou cercle
+                x = debut[0] + cote * (1 if x >= debut[0] else -1)
+                y = debut[1] + cote * (1 if y >= debut[1] else -1)
+            self._glisse = (outil, debut, (x, y), ajouter)
+            if outil in ("pinceau", "gomme"):
+                self.traitMasque.emit(self._dernier[0], self._dernier[1], x, y)
+                self._dernier = (x, y)
+            self.update()
+            return
+        if self.outil in ("pinceau", "gomme"):
+            self.update()
         if self._souris is None or self.image is None:
             return
         if self.comparer:
@@ -491,10 +682,27 @@ class Vue(QWidget):
 
     def mouseReleaseEvent(self, _):
         self._souris = None
+        if self._glisse is None:
+            return
+        outil, (xa, ya), (xb, yb), ajouter = self._glisse
+        self._glisse = None
+        if outil in ("pinceau", "gomme"):
+            self.finTrait.emit()
+        elif outil == "recadrer":
+            if abs(xb - xa) >= 2 and abs(yb - ya) >= 2:
+                self.recadrage.emit(xa, ya, xb, yb)
+        elif abs(xb - xa) >= 1 or abs(yb - ya) >= 1:
+            self.formeMasque.emit(outil, xa, ya, xb, yb, ajouter)
+        self.update()
 
     def mouseDoubleClickEvent(self, _):
-        if not self.comparer:
+        if not self.comparer and self.outil == "main":
             self.definir_zoom(None if self.zoom is not None else 1.0)
+
+    def leaveEvent(self, _):
+        self._pos = None
+        self.survol.emit(-1, -1)
+        self.update()
 
     def wheelEvent(self, e):
         if self.image is None:
@@ -586,7 +794,7 @@ class BarreEtat(QWidget):
 
 class Rendu(QThread):
     """Calcule toujours la demande la plus récente ; les demandes dépassées sont ignorées."""
-    pret = Signal(object, object, float, int)   # résultat, source, durée (ms), n° de frame
+    pret = Signal(object, object, object, float, int)  # résultat, image de travail, source, ms, frame
 
     def __init__(self):
         super().__init__()
@@ -594,10 +802,11 @@ class Rendu(QThread):
         self._travail = None
         self._stop = False
         self._cache = (None, None)  # (clé, image source)
+        self.effets = calques.Cache()  # effets des calques déjà calculés
 
-    def demander(self, reglages, src=None, video_info=None, frame=0):
+    def demander(self, doc, src=None, video_info=None, frame=0):
         with self._cond:
-            self._travail = (dict(reglages), src, video_info, frame)
+            self._travail = (calques.copier_document(doc), src, video_info, frame)
             self._cond.notify()
 
     def arreter(self):
@@ -613,7 +822,7 @@ class Rendu(QThread):
                     self._cond.wait()
                 if self._stop:
                     return
-                reglages, src, vinfo, frame = self._travail
+                doc, src, vinfo, frame = self._travail
                 self._travail = None
             try:
                 if src is None and vinfo is not None:
@@ -625,20 +834,21 @@ class Rendu(QThread):
                         self._cache = (cle, img)
                     src = self._cache[1]
                 t = time.perf_counter()
-                out = moteur.traiter(src, reglages, frame)
-                self.pret.emit(out, src, (time.perf_counter() - t) * 1000, frame)
+                out = calques.rendre(src, doc, frame, cache=self.effets)
+                base = calques.appliquer_geometrie(src, doc["geometrie"])
+                self.pret.emit(out, base, src, (time.perf_counter() - t) * 1000, frame)
             except Exception as ex:  # ne jamais tuer le fil de rendu
                 print("Erreur de rendu :", ex, file=sys.stderr)
 
 
 class Lecture(QThread):
-    image = Signal(object, object, int)
+    image = Signal(object, object, object, int)
 
-    def __init__(self, vinfo, debut, reglages_fn):
+    def __init__(self, vinfo, debut, doc_fn):
         super().__init__()
         self.vinfo = vinfo
         self.debut = debut
-        self.reglages_fn = reglages_fn
+        self.doc_fn = doc_fn
         self.actif = True
         self.affichee = threading.Event()
         self.affichee.set()
@@ -654,14 +864,16 @@ class Lecture(QThread):
                     src = lecteur.lire()
                     if src is None:
                         break
-                    out = moteur.traiter(src, self.reglages_fn(), frame)
+                    doc = self.doc_fn()
+                    out = calques.rendre(src, doc, frame)
+                    base = calques.appliquer_geometrie(src, doc["geometrie"])
                     attente = t0 + frame / fps - time.perf_counter()
                     if attente > 0:
                         time.sleep(attente)
                     self.affichee.wait(0.5)  # on n'inonde pas l'interface
                     self.affichee.clear()
                     if self.actif:
-                        self.image.emit(out, src, frame)
+                        self.image.emit(out, base, src, frame)
                     frame += 1
             finally:
                 lecteur.fermer()
@@ -673,9 +885,9 @@ class Export(QThread):
     fini = Signal(str)
     erreur = Signal(str)
 
-    def __init__(self, chemin, reglages, src=None, vinfo=None, frame=0):
+    def __init__(self, chemin, doc, src=None, vinfo=None, frame=0):
         super().__init__()
-        self.chemin, self.reglages, self.src, self.vinfo = chemin, reglages, src, vinfo
+        self.chemin, self.doc, self.src, self.vinfo = chemin, calques.copier_document(doc), src, vinfo
         self.frame = frame  # pour un PNG : même graine aléatoire que l'aperçu
         self.annule = False
 
@@ -683,8 +895,8 @@ class Export(QThread):
         ecrivain = lecteur = None
         try:
             if self.vinfo is None:
-                out = moteur.traiter(self.src, self.reglages, self.frame, avec_echelle=True)
-                Image.fromarray(out).save(self.chemin, optimize=True)
+                out = calques.rendre(self.src, self.doc, self.frame, avec_echelle=True)
+                enregistrer_image(self.chemin, out)
                 self.fini.emit(self.chemin)
                 return
             total = self.vinfo["frames"]
@@ -703,7 +915,7 @@ class Export(QThread):
                             fin_lecture = True
                             break
                         # Une image par cœur : pas de découpage en bandes en plus
-                        en_cours.append(pool.submit(moteur.traiter, src, self.reglages, lues,
+                        en_cours.append(pool.submit(calques.rendre, src, self.doc, lues,
                                                     True, False))
                         lues += 1
                     if not en_cours:
@@ -734,6 +946,56 @@ class Export(QThread):
             if lecteur:
                 lecteur.fermer()
 
+
+
+def enregistrer_image(chemin, out):
+    """PNG sans perte, JPEG et WebP en haute qualité."""
+    ext = os.path.splitext(chemin)[1].lower()
+    im = Image.fromarray(out)
+    if ext in (".jpg", ".jpeg"):
+        im.save(chemin, quality=92, subsampling=0, optimize=True)
+    elif ext == ".webp":
+        im.save(chemin, quality=95, method=5)
+    else:
+        im.save(chemin, optimize=True)
+
+
+class Lot(QThread):
+    """Applique le document à toutes les images d'un dossier (plusieurs à la fois)."""
+    progression = Signal(int, int)
+    fini = Signal(str, int, int)
+
+    def __init__(self, fichiers, dossier_sortie, doc, ext):
+        super().__init__()
+        self.fichiers, self.sortie, self.ext = fichiers, dossier_sortie, ext
+        self.doc = calques.copier_document(doc)
+        self.annule = False
+
+    def _un(self, chemin):
+        src = charger_image(chemin)
+        out = calques.rendre(src, calques.doc_pour_image(self.doc, src.shape), 0, True, False)
+        nom = os.path.splitext(os.path.basename(chemin))[0] + "-crunch" + self.ext
+        enregistrer_image(os.path.join(self.sortie, nom), out)
+
+    def run(self):
+        os.makedirs(self.sortie, exist_ok=True)
+        ok = rates = 0
+        travailleurs = max(2, min(8, (os.cpu_count() or 4) - 1))
+        with ThreadPoolExecutor(travailleurs) as pool:
+            taches = [pool.submit(self._un, f) for f in self.fichiers]
+            for tache in taches:
+                if self.annule:
+                    for f in taches:
+                        f.cancel()
+                    break
+                try:
+                    tache.result()
+                    ok += 1
+                except Exception as ex:
+                    rates += 1
+                    print("Lot :", ex, file=sys.stderr)
+                self.progression.emit(ok + rates, len(self.fichiers))
+        self.fini.emit(self.sortie, ok, rates)
 
 
 class Miniatures(QObject):
@@ -798,9 +1060,18 @@ class Fenetre(QMainWindow):
         self._style_actif = None  # (nom, état) du dernier style de la galerie appliqué
         self.historique = []
         self.pos_historique = -1
+        self.doc = calques.nouveau_document()
+        self._version_doc = 0      # change à chaque modification : l'aperçu sait s'il est à jour
+        self.base = None           # image de travail (après rotations et recadrage)
+        self._dernier_out = None   # dernier aperçu calculé (pour la pipette)
+        self._trait_ajouter = True
+        self._bloquer_cc = False
+        self.chemin_projet = None
 
         self.rendu = Rendu()
         self.rendu.pret.connect(self._rendu_pret)
+        self.minuteur_masque = QTimer(singleShot=True, interval=30)
+        self.minuteur_masque.timeout.connect(self._maj_vue_masque)
         self.rendu.start()
         self.minuteur = QTimer(singleShot=True, interval=25)
         self.minuteur.timeout.connect(self._lancer_rendu)
@@ -817,6 +1088,7 @@ class Fenetre(QMainWindow):
         except Exception:
             self._appliquer_reglages({})
         self._memoriser()
+        self.choisir_outil("main")
         self.miniatures.calculer(scene_exemple())
         QTimer.singleShot(0, lambda: threading.Thread(target=moteur.prechauffer,
                                                       daemon=True).start())
@@ -878,10 +1150,18 @@ class Fenetre(QMainWindow):
         self.b_exporter.clicked.connect(self.exporter)
         barre.addWidget(self.b_exporter)
         gauche.addLayout(barre)
+        gauche.addWidget(self._barre_outils())
 
         self.vue = Vue()
         self.vue.fichierDepose.connect(self.charger)
         self.vue.zoomChange = self._maj_boutons_zoom
+        self.vue.debutTrait.connect(self._debut_trait)
+        self.vue.traitMasque.connect(self._trait)
+        self.vue.finTrait.connect(self._fin_trait)
+        self.vue.formeMasque.connect(self._forme)
+        self.vue.clicBaguette.connect(self._baguette)
+        self.vue.recadrage.connect(self._recadrer)
+        self.vue.survol.connect(self._survol)
         gauche.addWidget(self.vue, 1)
 
         # Barre du bas : lecture vidéo, état, zoom, comparaison
@@ -901,6 +1181,9 @@ class Fenetre(QMainWindow):
         for w in self.zone_video:
             tl.addWidget(w, 1 if w is self.timeline else 0)
             w.setVisible(False)
+        self.info_pixel = QLabel("")
+        self.info_pixel.setObjectName("info")
+        tl.addWidget(self.info_pixel)
         self.etat = BarreEtat()
         tl.addWidget(self.etat, 1)
         tl.addSpacing(6)
@@ -928,6 +1211,86 @@ class Fenetre(QMainWindow):
 
         h.addLayout(gauche, 1)
         h.addWidget(self._panneau())
+
+    OUTILS = [
+        ("main", "main", "H", "Main",
+         "Déplace l'image quand elle est zoomée. Double-clic : zoom 1× / ajuster."),
+        ("pinceau", "pinceau", "B", "Pinceau",
+         "Peins là où l'effet du calque doit apparaître. ⌥ Alt : retirer. [ ] : taille."),
+        ("gomme", "gomme", "E", "Gomme",
+         "Efface l'effet du calque là où tu passes : l'image du dessous réapparaît."),
+        ("rectangle", "rectangle", "U", "Rectangle",
+         "Trace un rectangle où l'effet s'applique. Maj : carré. ⌥ Alt : retirer."),
+        ("ellipse", "ellipse", "O", "Ellipse",
+         "Trace une ellipse où l'effet s'applique. Maj : cercle. ⌥ Alt : retirer."),
+        ("degrade", "degrade", "G", "Dégradé",
+         "Glisse : l'effet est complet au départ et disparaît en douceur à l'arrivée."),
+        ("baguette", "baguette", "W", "Baguette magique",
+         "Clique sur une couleur : l'effet s'applique à toute la zone de cette couleur."),
+        ("recadrer", "recadrer", "K", "Recadrer",
+         "Trace le cadre à garder. Maj : carré. Annuler (⌘Z) pour revenir."),
+    ]
+
+    def _barre_outils(self):
+        barre = QWidget()
+        barre.setObjectName("carte")
+        barre.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        lay = QHBoxLayout(barre)
+        lay.setContentsMargins(8, 5, 10, 5)
+        lay.setSpacing(4)
+        self.boutons_outils = {}
+        for cle, icone, touche, nom, aide in self.OUTILS:
+            b = QPushButton()
+            b.setObjectName("outil")
+            b.setCheckable(True)
+            b.setIcon(t.icone(icone, t.TEXTE, 17))
+            b.setToolTip(f"{nom} ({touche})\n{aide}")
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, cle=cle: self.choisir_outil(cle))
+            self.boutons_outils[cle] = b
+            lay.addWidget(b)
+        lay.addSpacing(10)
+        self.opt_taille = MiniCurseur("Taille", 1, 600, 40, " px", 110)
+        self.opt_durete = MiniCurseur("Dureté", 0, 100, 60, " %", 70)
+        self.opt_tolerance = MiniCurseur("Tolérance", 1, 100, 18, " %", 90)
+        self.opt_contigu = self._bouton("Zone d'un seul tenant", objet="petit",
+                                        bulle="Seulement la zone qui touche le clic, "
+                                              "pas toutes les couleurs pareilles de l'image")
+        self.opt_contigu.setCheckable(True)
+        self.opt_contigu.setChecked(True)
+        self.aide_outil = QLabel("")
+        self.aide_outil.setObjectName("option")
+        self.opt_taille.change.connect(lambda: setattr(self.vue, "rayon", self.opt_taille.valeur() / 2)
+                                       if hasattr(self, "vue") else None)
+        for w in (self.opt_taille, self.opt_durete, self.opt_tolerance, self.opt_contigu,
+                  self.aide_outil):
+            lay.addWidget(w)
+        lay.addStretch()
+        self.b_voir_masque = self._bouton("", "masque", "petit", "Voir le masque (M) : "
+                                          "le rose montre où l'effet ne s'applique pas")
+        self.b_voir_masque.setCheckable(True)
+        self.b_voir_masque.toggled.connect(self._basculer_voir_masque)
+        lay.addWidget(self.b_voir_masque)
+        return barre
+
+    def choisir_outil(self, cle):
+        for k, b in self.boutons_outils.items():
+            b.setChecked(k == cle)
+        self.vue.definir_outil(cle)
+        self.vue.rayon = self.opt_taille.valeur() / 2
+        pinceau = cle in ("pinceau", "gomme")
+        self.opt_taille.setVisible(pinceau)
+        self.opt_durete.setVisible(pinceau)
+        self.opt_tolerance.setVisible(cle == "baguette")
+        self.opt_contigu.setVisible(cle == "baguette")
+        aide = next(a for k, _, _, _, a in self.OUTILS if k == cle)
+        self.aide_outil.setText("" if pinceau or cle == "baguette" else aide)
+        self.aide_outil.setVisible(not pinceau and cle != "baguette")
+        # Avec un outil de masque, on montre le masque (sauf si on l'a caché exprès)
+        if cle not in ("main", "recadrer") and not getattr(self, "_masque_cache_expres", False):
+            self.b_voir_masque.setChecked(True)
+        elif cle in ("main", "recadrer"):
+            self.b_voir_masque.setChecked(False)
 
     def _panneau(self):
         carte = QWidget()
@@ -962,6 +1325,58 @@ class Fenetre(QMainWindow):
             self.c[cle] = s.ajouter(widget, cle)
             widget.change.connect(self._modifie)
             return widget
+
+        s = section("Calques", "Empile plusieurs looks. Chaque calque a un masque : avec les outils "
+                    "au-dessus de l'image, peins où son effet s'applique. Les réglages en dessous "
+                    "modifient le calque choisi.", ouvert=True, reinit=False)
+        self.liste_calques = s.ajouter(ListeCalques())
+        self.liste_calques.choisi.connect(self.choisir_calque)
+        self.liste_calques.visibilite.connect(self.basculer_visibilite)
+        self.liste_calques.renomme.connect(self.renommer_calque)
+        rang = QWidget()
+        rl = QHBoxLayout(rang)
+        rl.setContentsMargins(18, 6, 18, 4)
+        rl.setSpacing(4)
+        for icone, bulle, fn in (("plus", f"Nouveau calque ({MAJ_CMD}N)", self.nouveau_calque),
+                                 ("dupliquer", f"Dupliquer le calque ({CMD}J)", self.dupliquer_calque),
+                                 ("haut", "Monter le calque", lambda: self.deplacer_calque(1)),
+                                 ("bas", "Descendre le calque", lambda: self.deplacer_calque(-1)),
+                                 ("poubelle", "Supprimer le calque", self.supprimer_calque)):
+            b = self._bouton("", icone, "petit", bulle)
+            b.clicked.connect(fn)
+            rl.addWidget(b)
+        rl.addStretch()
+        s.ajouter(rang)
+        rang = QWidget()
+        rl = QHBoxLayout(rang)
+        rl.setContentsMargins(18, 2, 18, 4)
+        rl.setSpacing(4)
+        e = QLabel("Masque")
+        e.setObjectName("option")
+        rl.addWidget(e)
+        rl.addStretch()
+        for nom, icone, bulle, action in (
+                ("Partout", None, "L'effet du calque s'applique à toute l'image (supprime le masque)",
+                 "partout"),
+                ("Vide", None, "Vide le masque : l'effet ne s'applique plus nulle part", "vide"),
+                ("Inverser", None, "Inverser le masque (I)", "inverser")):
+            b = self._bouton(nom, icone, "petit", bulle)
+            b.clicked.connect(lambda _=False, a=action: self._action_masque(a))
+            rl.addWidget(b)
+        s.ajouter(rang)
+        self.cc = {}  # réglages propres au calque (pas au look)
+        self.cc["opacite"] = s.ajouter(Curseur("Opacité", 0, 100, 100, " %",
+                                               "À 50 %, le calque se mélange à moitié avec le dessous."))
+        self.cc["fusion"] = s.ajouter(Liste("Mode de fusion", calques.FUSIONS,
+                                            "Comment le calque se mélange : Produit assombrit, Écran "
+                                            "éclaire, Couleur ne garde que ses teintes…", fleches=True))
+        self.cc["source"] = s.ajouter(Liste("Le calque part de", calques.SOURCES,
+                                            "L'image d'origine, ou le résultat des calques du dessous "
+                                            "(pour enchaîner les effets)."))
+        self.cc["adoucir"] = s.ajouter(Curseur("Adoucir le masque", 0, 100, 0, " %",
+                                               "Floute le bord du masque pour un passage en douceur."))
+        for cle, w in self.cc.items():
+            w.change.connect(lambda cle=cle: self._propriete_calque(cle))
 
         s = section("Styles", "Un clic pour essayer un look complet. Les miniatures sont "
                     "calculées sur ton image.", ouvert=True, reinit=False)
@@ -1035,7 +1450,33 @@ class Fenetre(QMainWindow):
                                     "Renforce les détails fins avant le tramage."))
         ajout(s, "encrage", Curseur("Encrage des contours", 0, 100, 0, " %",
                                     "Souligne les bords en noir, façon bande dessinée."))
+        ajout(s, "noir", Curseur("Point noir", 0, 100, 0, "",
+                                 "Les tons sombres deviennent noirs : plus de profondeur."))
+        ajout(s, "blanc", Curseur("Point blanc", 0, 100, 0, "",
+                                  "Les tons clairs deviennent blancs : plus d'éclat."))
+        ajout(s, "ombres", Curseur("Ombres", -100, 100, 0, "",
+                                   "Débouche les zones sombres (à droite) ou les renforce (à gauche)."))
+        ajout(s, "hautes_lumieres", Curseur("Hautes lumières", -100, 100, 0, "",
+                                            "Récupère les zones brûlées (à gauche) ou les éclaire."))
+        ajout(s, "vibrance", Curseur("Vibrance", -100, 100, 0, "",
+                                     "Comme la saturation, mais sans brûler les couleurs déjà vives."))
+        ajout(s, "clarte", Curseur("Clarté", -100, 100, 0, "",
+                                   "Contraste local : fait ressortir les textures et les reliefs."))
+        ajout(s, "debruitage", Curseur("Réduction du bruit", 0, 100, 0, " %",
+                                       "Lisse le grain des photos de nuit avant le tramage."))
         ajout(s, "inverser", Interrupteur("Inverser (négatif)", False, "Passe l'image en négatif."))
+
+        s = section("Stylisation", "Transforme l'image en autre chose : peinture, mosaïque, texte…")
+        ajout(s, "peinture", Curseur("Peinture", 0, 100, 0, " %",
+                                     "Des aplats aux bords nets, comme une toile peinte au couteau."))
+        ajout(s, "mosaique_hex", Curseur("Mosaïque hexagonale", 0, 64, 0, " px",
+                                         "Découpe l'image en alvéoles, comme un nid d'abeilles."))
+        ajout(s, "ascii", Curseur("Art ASCII", 0, 40, 0, " px",
+                                  "Redessine l'image avec des caractères. La valeur : leur taille."))
+        ajout(s, "ascii_couleur", Interrupteur("Caractères en couleur", True,
+                                               "Sinon : la couleur la plus claire de la palette."))
+        ajout(s, "contours_neon", Curseur("Contours néon", 0, 100, 0, " %",
+                                          "Les contours s'allument comme des tubes de néon."))
 
         s = section("Déformations", "Pour tordre un peu tout ça.")
         ajout(s, "miroir", Liste("Miroir", moteur.MIROIRS,
@@ -1058,6 +1499,10 @@ class Fenetre(QMainWindow):
                                   "Des morceaux d'image déplacés, comme une vidéo abîmée."))
         ajout(s, "etirement", Curseur("Lignes étirées", 0, 100, 0, " %",
                                       "Une ligne de pixels étirée vers le bas, façon bug d'écran."))
+        ajout(s, "echos", Curseur("Échos", 0, 100, 0, " %",
+                                  "Des copies fantômes colorées qui traînent derrière l'image."))
+        ajout(s, "dispersion", Curseur("Désintégration", 0, 100, 0, " %",
+                                       "Des pixels se détachent et s'envolent vers la droite."))
         graine = ajout(s, "graine", Curseur("Variation", 0, 999, 1, "",
                                             "Change la disposition du glitch. Le dé en tire une au hasard."))
         de = self._bouton("", "de", "de", "Nouvelle variation", t.DISCRET)
@@ -1078,6 +1523,12 @@ class Fenetre(QMainWindow):
         ajout(s, "lueur", Curseur("Lueur", 0, 100, 0, " %", "Les zones claires rayonnent un peu."))
         ajout(s, "fuite_lumiere", Curseur("Fuite de lumière", 0, 100, 0, " %",
                                           "Un halo chaud, comme une pellicule voilée."))
+        ajout(s, "flou_mouvement", Curseur("Flou de mouvement", 0, 100, 0, " %",
+                                           "Comme une photo prise en bougeant."))
+        ajout(s, "angle_flou", Curseur("Direction du mouvement", 0, 180, 0, "°",
+                                       "0° : de gauche à droite, 90° : de haut en bas."))
+        ajout(s, "flou_zoom", Curseur("Flou radial", 0, 100, 0, " %",
+                                      "L'image file vers le centre, comme un zoom pendant la pose."))
 
         s = section("Écran & texture", "Le côté vieille télé et cassette VHS.")
         ajout(s, "jpeg", Curseur("Artefacts JPEG", 0, 100, 0, " %",
@@ -1095,6 +1546,10 @@ class Fenetre(QMainWindow):
         ajout(s, "vignette", Curseur("Vignette", 0, 100, 0, " %",
                                      "Assombrit les coins pour centrer le regard."))
         ajout(s, "grain", Curseur("Grain", 0, 100, 0, " %", "Un grain de pellicule par-dessus tout."))
+        ajout(s, "entrelacement", Curseur("Entrelacement", 0, 100, 0, " %",
+                                          "Une ligne sur deux décalée, comme une vidéo mal désentrelacée."))
+        ajout(s, "pellicule", Curseur("Vieille pellicule", 0, 100, 0, " %",
+                                      "Poussières, rayures et lumière qui papillote."))
 
         s = section("Export", "Dernière ligne droite.")
         ajout(s, "echelle_export", Curseur("Agrandissement", 1, 8, 1, "×",
@@ -1117,38 +1572,66 @@ class Fenetre(QMainWindow):
 
 
     def _menus(self):
-        m = self.menuBar().addMenu("Fichier")
-        for nom, raccourci, fn in (("Ouvrir…", QKeySequence.StandardKey.Open, self.ouvrir),
-                                   ("Exporter…", "Ctrl+E", self.exporter),
-                                   (None, None, None),
-                                   ("Enregistrer le style…", "Ctrl+S", self.enregistrer_style),
-                                   ("Charger un style…", "Ctrl+L", self.charger_style)):
-            if nom is None:
-                m.addSeparator()
-                continue
+        def menu(titre, elements):
+            m = self.menuBar().addMenu(titre)
+            for el in elements:
+                if el is None:
+                    m.addSeparator()
+                    continue
+                nom, raccourci, fn = el
+                a = QAction(nom, self)
+                if raccourci:
+                    a.setShortcut(QKeySequence(raccourci))
+                a.triggered.connect(fn)
+                m.addAction(a)
+            return m
+
+        menu("Fichier", [("Ouvrir…", QKeySequence.StandardKey.Open, self.ouvrir),
+                         ("Enregistrer le projet", "Ctrl+S", self.enregistrer_projet),
+                         ("Enregistrer le projet sous…", "Ctrl+Shift+S",
+                          lambda: self.enregistrer_projet(sous=True)),
+                         None,
+                         ("Exporter…", "Ctrl+E", self.exporter),
+                         ("Appliquer à tout un dossier…", "Ctrl+Shift+E", self.traiter_dossier),
+                         None,
+                         ("Enregistrer le style…", "Ctrl+Alt+S", self.enregistrer_style),
+                         ("Charger un style…", "Ctrl+L", self.charger_style)])
+        menu("Édition", [("Annuler", QKeySequence.StandardKey.Undo, self.annuler),
+                         ("Rétablir", QKeySequence.StandardKey.Redo, self.retablir),
+                         None,
+                         ("Surprends-moi", "R", self.surprendre)])
+        menu("Image", [("Rotation à droite", "Ctrl+]", lambda: self._geometrie(("rotation", 90))),
+                       ("Rotation à gauche", "Ctrl+[", lambda: self._geometrie(("rotation", 270))),
+                       ("Miroir horizontal", None, lambda: self._geometrie(("miroir_h",))),
+                       ("Miroir vertical", None, lambda: self._geometrie(("miroir_v",))),
+                       None,
+                       ("Recadrer", "K", lambda: self.choisir_outil("recadrer"))])
+        menu("Calque", [("Nouveau calque", "Ctrl+Shift+N", self.nouveau_calque),
+                        ("Dupliquer le calque", "Ctrl+J", self.dupliquer_calque),
+                        ("Supprimer le calque", None, self.supprimer_calque),
+                        None,
+                        ("Monter le calque", None, lambda: self.deplacer_calque(1)),
+                        ("Descendre le calque", None, lambda: self.deplacer_calque(-1)),
+                        None,
+                        ("Masque : partout", None, lambda: self._action_masque("partout")),
+                        ("Masque : vide", None, lambda: self._action_masque("vide")),
+                        ("Inverser le masque", "I", lambda: self._action_masque("inverser")),
+                        ("Voir le masque", "M", self.b_voir_masque.toggle)])
+        v = menu("Affichage", [("Ajuster à la fenêtre", "Ctrl+0", lambda: self.vue.definir_zoom(None)),
+                               ("Taille réelle", "Ctrl+1", lambda: self.vue.definir_zoom(1.0)),
+                               ("Zoom 2×", "Ctrl+2", lambda: self.vue.definir_zoom(2.0)),
+                               ("Zoom 8× (grille de pixels)", "Ctrl+8",
+                                lambda: self.vue.definir_zoom(8.0)),
+                               None,
+                               ("Comparer avant / après", "C", self.b_comparer.toggle)])
+        o = menu("Outils", [(f"{nom}", touche, lambda _=False, cle=cle: self.choisir_outil(cle))
+                            for cle, _, touche, nom, _ in self.OUTILS])
+        o.addSeparator()
+        for nom, touche, pas in (("Pinceau plus petit", "[", -1), ("Pinceau plus gros", "]", 1)):
             a = QAction(nom, self)
-            a.setShortcut(QKeySequence(raccourci))
-            a.triggered.connect(fn)
-            m.addAction(a)
-        e = self.menuBar().addMenu("Édition")
-        for nom, raccourci, fn in (("Annuler", QKeySequence.StandardKey.Undo, self.annuler),
-                                   ("Rétablir", QKeySequence.StandardKey.Redo, self.retablir),
-                                   ("Surprends-moi", "R", self.surprendre)):
-            a = QAction(nom, self)
-            a.setShortcut(QKeySequence(raccourci))
-            a.triggered.connect(fn)
-            e.addAction(a)
-        v = self.menuBar().addMenu("Affichage")
-        for nom, raccourci, z in (("Ajuster à la fenêtre", "Ctrl+0", None),
-                                  ("Taille réelle", "Ctrl+1", 1.0), ("Zoom 2×", "Ctrl+2", 2.0)):
-            a = QAction(nom, self)
-            a.setShortcut(QKeySequence(raccourci))
-            a.triggered.connect(lambda _=False, z=z: self.vue.definir_zoom(z))
-            v.addAction(a)
-        a = QAction("Comparer avant / après", self)
-        a.setShortcut(QKeySequence("C"))
-        a.triggered.connect(self.b_comparer.toggle)
-        v.addAction(a)
+            a.setShortcut(QKeySequence(touche))
+            a.triggered.connect(lambda _=False, pas=pas: self._taille_pinceau(pas))
+            o.addAction(a)
         QShortcut(QKeySequence(Qt.Key.Key_Space), self, self.basculer_lecture)
 
     # ----- Réglages
@@ -1167,11 +1650,28 @@ class Fenetre(QMainWindow):
         r["palette"] = list(self.couleurs())
         return r
 
+    def _reglages_depuis_etat(self, etat):
+        """Réglages du moteur à partir de l'état enregistré d'un calque (ou d'un style)."""
+        r = {k: etat.get(k, moteur.REGLAGES_DEFAUT[k]) for k in self.c}
+        nom = etat.get("palette_nom", "Noir & blanc")
+        if nom == PALETTE_GRIS:
+            pal = moteur.palette_niveaux_de_gris(etat.get("nb_couleurs", 4))
+        elif nom == PALETTE_PERSO and etat.get("palette_perso"):
+            pal = etat["palette_perso"]
+        else:
+            pal = moteur.PALETTES.get(nom, moteur.PALETTES["Noir & blanc"])
+        r["palette"] = list(pal)
+        return r
+
     def _modifie(self):
         if self._bloquer:
             return
         self._reglages_courants = self.reglages()
-        self.minuteur.start()
+        c = self.doc["calques"][self.doc["actif"]]
+        c["etat"] = self._etat_style()
+        c["reglages"] = self._reglages_courants
+        self.doc["echelle_export"] = self.c["echelle_export"].valeur()
+        self._doc_change()
         self.minuteur_histo.start()
         for s in self.sections:  # le voyant d'une section s'allume quand elle est modifiée
             s.marquer(any(self.c[k].valeur() != moteur.REGLAGES_DEFAUT[k] for k in s.cles))
@@ -1264,14 +1764,14 @@ class Fenetre(QMainWindow):
             r.update(palette_nom=PALETTE_PERSO, palette_perso=list(self.palette_auto))
         return r
 
-    # ----- Historique (annuler / rétablir)
+    # ----- Historique (annuler / rétablir) : tout le document, calques et masques compris
     def _memoriser(self):
-        etat = self._etat_style()
+        etat = calques.copier_document(self.doc)
         if 0 <= self.pos_historique < len(self.historique) and \
-                self.historique[self.pos_historique] == etat:
+                calques.memes_documents(self.historique[self.pos_historique], etat):
             return
         self.historique = self.historique[:self.pos_historique + 1] + [etat]
-        self.historique = self.historique[-200:]
+        self.historique = self.historique[-120:]
         self.pos_historique = len(self.historique) - 1
         self._maj_boutons_historique()
 
@@ -1279,23 +1779,295 @@ class Fenetre(QMainWindow):
         self.b_annuler.setEnabled(self.pos_historique > 0)
         self.b_retablir.setEnabled(self.pos_historique < len(self.historique) - 1)
 
+    def _restaurer(self, etat):
+        geometrie_avant = list(self.doc["geometrie"])
+        self.doc = calques.copier_document(etat)
+        self._charger_calque_actif()
+        if self.doc["geometrie"] != geometrie_avant and self.src is not None:
+            self.base = calques.appliquer_geometrie(self.src, self.doc["geometrie"])
+            self.vue.taille_base = (self.base.shape[1], self.base.shape[0])
+            self.vue.originale = None
+            self.vue.definir_zoom(None)
+        self.minuteur_histo.stop()
+        self._doc_change()
+        self.minuteur_masque.start()
+        self._maj_boutons_historique()
+
     def annuler(self):
         self.minuteur_histo.stop()
         self._memoriser()
         if self.pos_historique > 0:
             self.pos_historique -= 1
-            self._appliquer_reglages(self.historique[self.pos_historique])
-            self.minuteur_histo.stop()
-            self._maj_boutons_historique()
+            self._restaurer(self.historique[self.pos_historique])
             self.vue.dire("Ok, annulé")
 
     def retablir(self):
         if self.pos_historique < len(self.historique) - 1:
             self.pos_historique += 1
-            self._appliquer_reglages(self.historique[self.pos_historique])
-            self.minuteur_histo.stop()
-            self._maj_boutons_historique()
+            self._restaurer(self.historique[self.pos_historique])
             self.vue.dire("Ok, c'est revenu")
+
+    # ----- Document et calques
+    def _calque(self):
+        return self.doc["calques"][self.doc["actif"]]
+
+    def _doc_change(self):
+        self._version_doc += 1
+        self._maj_liste_calques()
+        self.minuteur.start()
+
+    def _charger_calque_actif(self):
+        """Met les réglages du panneau aux valeurs du calque choisi."""
+        c = self._calque()
+        self._appliquer_reglages(c["etat"])
+        self._bloquer_cc = True
+        try:
+            for cle, w in self.cc.items():
+                w.definir(c[cle])
+        finally:
+            self._bloquer_cc = False
+        self.minuteur_histo.stop()
+
+    def _miniature_masque(self, c):
+        m = c["masque"]
+        if m is None:
+            return None
+        cle = (id(m), c.get("vm", 0))
+        cache = getattr(self, "_miniatures_masques", {})
+        if cle not in cache:
+            petite = Image.fromarray(m)
+            petite.thumbnail((48, 48), Image.Resampling.BOX)
+            fond = Image.new("L", (48, 48), 30)
+            fond.paste(petite, ((48 - petite.width) // 2, (48 - petite.height) // 2))
+            a = np.ascontiguousarray(np.asarray(fond))
+            if len(cache) > 64:
+                cache.clear()
+            cache[cle] = QImage(a.data, 48, 48, 48, QImage.Format.Format_Grayscale8).copy()
+            self._miniatures_masques = cache
+        return cache[cle]
+
+    def _maj_liste_calques(self):
+        infos = []
+        for c in self.doc["calques"]:
+            detail = c["etat"].get("palette_nom", "Noir & blanc")
+            if detail == PALETTE_PERSO:
+                detail = "Palette perso"
+            if c["fusion"] != "Normal":
+                detail += f" · {c['fusion']}"
+            if c["opacite"] < 100:
+                detail += f" · {c['opacite']} %"
+            infos.append((c["nom"], c["visible"], self._miniature_masque(c), detail))
+        self.liste_calques.definir(infos, self.doc["actif"])
+
+    def _apres_calques(self, message=None):
+        self._charger_calque_actif()
+        self._doc_change()
+        self._memoriser()
+        self.minuteur_masque.start()
+        if message:
+            self.vue.dire(message)
+
+    def nouveau_calque(self):
+        n = len(self.doc["calques"]) + 1
+        c = calques.nouveau_calque(f"Calque {n}", {}, self._reglages_depuis_etat({}))
+        if self.base is not None:
+            # Un nouveau calque ne s'applique nulle part : on peint là où on le veut
+            c["masque"] = calques.masque_plein(*self.base.shape[:2], 0)
+        i = self.doc["actif"] + 1
+        self.doc["calques"].insert(i, c)
+        self.doc["actif"] = i
+        if self.base is not None:
+            self.choisir_outil("pinceau")
+        self._apres_calques("Nouveau calque : peins où il s'applique, ou clique « Partout »")
+
+    def dupliquer_calque(self):
+        c = self._calque()
+        d = {**c, "etat": dict(c["etat"]), "reglages": dict(c["reglages"]),
+             "nom": c["nom"] + " (copie)"}
+        i = self.doc["actif"] + 1
+        self.doc["calques"].insert(i, d)
+        self.doc["actif"] = i
+        self._apres_calques("Calque dupliqué")
+
+    def supprimer_calque(self):
+        if len(self.doc["calques"]) <= 1:
+            self.vue.dire("Il faut garder au moins un calque")
+            return
+        i = self.doc["actif"]
+        nom = self.doc["calques"].pop(i)["nom"]
+        self.doc["actif"] = max(0, i - 1)
+        self._apres_calques(f"« {nom} » supprimé ({CMD}Z pour le récupérer)")
+
+    def deplacer_calque(self, sens):
+        i = self.doc["actif"]
+        j = i + sens
+        if 0 <= j < len(self.doc["calques"]):
+            cs = self.doc["calques"]
+            cs[i], cs[j] = cs[j], cs[i]
+            self.doc["actif"] = j
+            self._apres_calques()
+
+    def choisir_calque(self, i):
+        if i != self.doc["actif"]:
+            self.doc["actif"] = i
+            self._charger_calque_actif()
+            self._doc_change()
+            self.minuteur_masque.start()
+
+    def basculer_visibilite(self, i):
+        self.doc["calques"][i]["visible"] = not self.doc["calques"][i]["visible"]
+        self._doc_change()
+        self._memoriser()
+
+    def renommer_calque(self, i, nom):
+        self.doc["calques"][i]["nom"] = nom
+        self._doc_change()
+        self._memoriser()
+
+    def _propriete_calque(self, cle):
+        if getattr(self, "_bloquer_cc", False):
+            return
+        self._calque()[cle] = self.cc[cle].valeur()
+        self._doc_change()
+        self.minuteur_histo.start()
+
+    # ----- Masques
+    def _taille_travail(self):
+        return self.base.shape[:2] if self.base is not None else None
+
+    def _masque_ou(self, valeur):
+        """Le masque du calque actif, ou un masque plein de `valeur` s'il n'en a pas encore."""
+        h, w = self._taille_travail()
+        m = self._calque()["masque"]
+        if m is None or m.shape != (h, w):
+            return calques.masque_plein(h, w, valeur)
+        return m
+
+    def _masque_modifie(self, memoriser=True):
+        c = self._calque()
+        c["vm"] = c.get("vm", 0) + 1
+        self._doc_change()
+        self.minuteur_masque.start()
+        if memoriser:
+            self._memoriser()
+
+    def _debut_trait(self, ajouter):
+        if self._taille_travail() is None:
+            return
+        # On travaille sur une copie : l'historique garde l'ancien masque intact
+        self._calque()["masque"] = self._masque_ou(0 if ajouter else 255).copy()
+        self._trait_ajouter = ajouter
+        self._masque_modifie(memoriser=False)
+
+    def _trait(self, x0, y0, x1, y1):
+        m = self._calque()["masque"]
+        if m is None:
+            return
+        calques.trait(m, x0, y0, x1, y1, self.opt_taille.valeur() / 2,
+                      self.opt_durete.valeur() / 100, self._trait_ajouter)
+        self._masque_modifie(memoriser=False)
+
+    def _fin_trait(self):
+        self._memoriser()
+
+    def _forme(self, genre, xa, ya, xb, yb, ajouter):
+        if self._taille_travail() is None:
+            return
+        h, w = self._taille_travail()
+        if genre == "degrade":
+            self._calque()["masque"] = calques.degrade(h, w, xa, ya, xb, yb)
+        else:
+            self._calque()["masque"] = calques.forme(self._masque_ou(0 if ajouter else 255), genre,
+                                                     xa, ya, xb, yb, ajouter)
+        self._masque_modifie()
+
+    def _baguette(self, x, y, ajouter):
+        if self.base is None:
+            return
+        sel = calques.baguette(self.base, x, y, self.opt_tolerance.valeur(),
+                               self.opt_contigu.isChecked())
+        self._calque()["masque"] = calques.combiner(self._masque_ou(0), sel, ajouter)
+        self._masque_modifie()
+        part = sel.mean() / 2.55
+        self.vue.dire(f"{'Ajouté' if ajouter else 'Retiré'} : {part:.0f} % de l'image")
+
+    def _action_masque(self, action):
+        if self.base is None:
+            return
+        c = self._calque()
+        if action == "partout":
+            c["masque"] = None
+            message = "L'effet du calque s'applique partout"
+        elif action == "vide":
+            c["masque"] = calques.masque_plein(*self.base.shape[:2], 0)
+            message = "Masque vidé : peins où l'effet doit apparaître"
+        else:
+            c["masque"] = 255 - self._masque_ou(255)
+            message = "Masque inversé"
+        self._masque_modifie()
+        self.vue.dire(message)
+
+    def _basculer_voir_masque(self, actif):
+        self.vue.voir_masque = actif
+        self._maj_vue_masque()
+
+    def _maj_vue_masque(self):
+        m = self._calque()["masque"] if self.doc["calques"] else None
+        if m is None or not self.b_voir_masque.isChecked():
+            self.vue.masque_image = None
+        else:
+            pas = max(1, max(m.shape) // 1600)  # inutile d'être plus fin que l'écran
+            m = m[::pas, ::pas]
+            h, w = m.shape
+            a = np.empty((h, w, 4), np.uint8)
+            a[..., 0], a[..., 1], a[..., 2] = 255, 61, 139
+            a[..., 3] = ((255 - m.astype(np.uint16)) * 105 // 255).astype(np.uint8)
+            self.vue.masque_image = QImage(a.data, w, h, 4 * w, QImage.Format.Format_RGBA8888).copy()
+        self.vue.update()
+
+    def _taille_pinceau(self, pas):
+        v = self.opt_taille.valeur()
+        self.opt_taille.definir(max(1, min(600, round(v * 1.25) if pas > 0 else round(v / 1.25))))
+        self.vue.rayon = self.opt_taille.valeur() / 2
+        self.vue.update()
+
+    # ----- Géométrie
+    def _geometrie(self, op, message=None):
+        if self.src is None:
+            return
+        calques.ajouter_geometrie(self.doc, op)
+        self.base = calques.appliquer_geometrie(self.src, self.doc["geometrie"])
+        self.vue.taille_base = (self.base.shape[1], self.base.shape[0])
+        self.vue.originale = None
+        self.vue.definir_zoom(None)
+        self._doc_change()
+        self._memoriser()
+        self.minuteur_masque.start()
+        noms = {"rotation": "Rotation", "miroir_h": "Miroir horizontal", "miroir_v": "Miroir vertical"}
+        self.vue.dire(message or f"{noms.get(op[0], 'Fait')} ({CMD}Z pour revenir)")
+
+    def _recadrer(self, xa, ya, xb, yb):
+        if self.base is None:
+            return
+        h, w = self.base.shape[:2]
+        x0, x1 = sorted((int(round(min(max(xa, 0), w))), int(round(min(max(xb, 0), w)))))
+        y0, y1 = sorted((int(round(min(max(ya, 0), h))), int(round(min(max(yb, 0), h)))))
+        if x1 - x0 < 2 or y1 - y0 < 2:
+            return
+        self._geometrie(("recadrage", x0, y0, x1 - x0, y1 - y0),
+                        f"Recadré en {x1 - x0}×{y1 - y0} ({CMD}Z pour revenir)")
+        self.choisir_outil("main")
+
+    def _survol(self, x, y):
+        out = self._dernier_out
+        if x < 0 or out is None or self.base is None:
+            self.info_pixel.setText("")
+            return
+        h, w = self.base.shape[:2]
+        oy = min(out.shape[0] - 1, int(y * out.shape[0] / h))
+        ox = min(out.shape[1] - 1, int(x * out.shape[1] / w))
+        r, g, b = (int(v) for v in out[oy, ox])
+        self.info_pixel.setText(f"x {int(x)}  y {int(y)}  #{r:02x}{g:02x}{b:02x}")
 
     # ----- Styles enregistrés
     def enregistrer_style(self):
@@ -1326,32 +2098,74 @@ class Fenetre(QMainWindow):
     def ouvrir(self):
         exts = " ".join("*" + e for e in sorted(video.EXTENSIONS_IMAGE | video.EXTENSIONS_VIDEO))
         chemin, _ = QFileDialog.getOpenFileName(self, "Ouvrir", self._dossier(),
-                                                f"Images et vidéos ({exts})")
+                                                f"Images, vidéos et projets ({exts} *.crunch);;"
+                                                "Projets Crunch Crab (*.crunch)")
         if chemin:
             self.charger(chemin)
 
+    def _lire_media(self, chemin):
+        """Renvoie (image, infos vidéo ou None)."""
+        if video.est_video(chemin):
+            info = video.infos(chemin)
+            info["chemin"] = chemin
+            src = video.lire_frame(chemin, info, 0)
+            if src is None:
+                raise RuntimeError("Impossible de lire la première image.")
+            return src, info
+        return charger_image(chemin), None
+
     def charger(self, chemin):
+        if chemin.lower().endswith(".crunch"):
+            self._charger_projet(chemin)
+            return
         self.arreter_lecture()
         try:
-            if video.est_video(chemin):
-                info = video.infos(chemin)
-                info["chemin"] = chemin
-                src = video.lire_frame(chemin, info, 0)
-                if src is None:
-                    raise RuntimeError("Impossible de lire la première image.")
-                self.vinfo = info
-            else:
-                src = charger_image(chemin)
-                self.vinfo = None
+            src, self.vinfo = self._lire_media(chemin)
         except Exception as ex:
             QMessageBox.warning(self, "Oups",
                                 "Impossible d'ouvrir ce fichier. Il est peut-être abîmé, "
                                 f"ou dans un format que je ne connais pas.\n\n{ex}")
             return
+        # Nouvelle image : les calques gardent leur look, mais pas les masques ni le recadrage
+        self.doc["geometrie"] = []
+        for c in self.doc["calques"]:
+            c["masque"] = None
+        self.chemin_projet = None
+        self._installer(chemin, src)
+        anime = self.vinfo is not None and self.vinfo["frames"] > 1
+        nom = os.path.basename(chemin)
+        self.vue.dire(f"C'est bon, « {nom} » est chargé" if not anime
+                      else "Vidéo chargée, appuie sur Espace pour lancer")
+
+    def _charger_projet(self, chemin):
+        self.arreter_lecture()
+        try:
+            doc, src, chemin_video = calques.charger_projet(chemin)
+            self.vinfo = None
+            if chemin_video:
+                if not os.path.exists(chemin_video):
+                    raise RuntimeError(f"La vidéo du projet est introuvable :\n{chemin_video}")
+                src, self.vinfo = self._lire_media(chemin_video)
+        except Exception as ex:
+            QMessageBox.warning(self, "Projet illisible",
+                                f"Hmm, je n'arrive pas à ouvrir ce projet.\n\n{ex}")
+            return
+        for c in doc["calques"]:
+            c["reglages"] = self._reglages_depuis_etat(c["etat"])
+        self.doc = doc
+        self.chemin_projet = chemin
+        self._installer(chemin, src)
+        n = len(doc["calques"])
+        self.vue.dire(f"Projet ouvert : {n} calque{'s' if n > 1 else ''}")
+
+    def _installer(self, chemin, src):
+        """Met en place une nouvelle image (ou vidéo) avec le document actuel."""
         self.prefs.setValue("dossier", os.path.dirname(chemin))
         self.chemin = chemin
         self.src = src
         self.frame = 0
+        self.base = calques.appliquer_geometrie(src, self.doc["geometrie"])
+        self.vue.taille_base = (self.base.shape[1], self.base.shape[0])
         self.setWindowTitle(f"{NOM} — {os.path.basename(chemin)}")
         anime = self.vinfo is not None and self.vinfo["frames"] > 1
         for w in self.zone_video:
@@ -1369,32 +2183,114 @@ class Fenetre(QMainWindow):
             self.nuancier.definir(self.couleurs())
         self.vue.originale = None
         self.vue.definir_zoom(None)
-        self._modifie()
-        nom = os.path.basename(chemin)
-        self.vue.dire(f"C'est bon, « {nom} » est chargé" if not anime
-                      else "Vidéo chargée, appuie sur Espace pour lancer")
+        self.historique = []
+        self.pos_historique = -1
+        self._charger_calque_actif()
+        self._doc_change()
+        self._memoriser()
+        self.minuteur_masque.start()
+
+    # ----- Projets
+    def enregistrer_projet(self, sous=False):
+        if self.src is None:
+            self.vue.dire("Ouvre d'abord une image")
+            return
+        chemin = getattr(self, "chemin_projet", None)
+        if sous or not chemin:
+            base = os.path.splitext(os.path.basename(self.chemin))[0]
+            chemin, _ = QFileDialog.getSaveFileName(self, "Enregistrer le projet",
+                                                    os.path.join(self._dossier(), base + ".crunch"),
+                                                    "Projet Crunch Crab (*.crunch)")
+            if not chemin:
+                return
+            if not chemin.lower().endswith(".crunch"):
+                chemin += ".crunch"
+        try:
+            calques.enregistrer_projet(chemin, self.doc,
+                                       src=self.src if self.vinfo is None else None,
+                                       chemin_video=self.vinfo["chemin"] if self.vinfo else None)
+        except Exception as ex:
+            QMessageBox.critical(self, "Mince", f"Le projet n'a pas pu être enregistré.\n\n{ex}")
+            return
+        self.chemin_projet = chemin
+        self.vue.dire(f"Projet enregistré : « {os.path.basename(chemin)} »")
+
+    # ----- Traitement par lots
+    def traiter_dossier(self):
+        dossier = QFileDialog.getExistingDirectory(self, "Choisis le dossier d'images à traiter",
+                                                   self._dossier())
+        if not dossier:
+            return
+        fichiers = sorted(os.path.join(dossier, f) for f in os.listdir(dossier)
+                          if not f.startswith(".") and
+                          os.path.splitext(f)[1].lower() in video.EXTENSIONS_IMAGE)
+        if not fichiers:
+            QMessageBox.information(self, "Rien à traiter", "Je ne trouve aucune image dans ce dossier.")
+            return
+        sortie = os.path.join(dossier, "crunch")
+        rep = QMessageBox.question(
+            self, "Appliquer à tout le dossier",
+            f"{len(fichiers)} image{'s' if len(fichiers) > 1 else ''} vont recevoir ce look "
+            f"(tous les calques).\n\nLes résultats seront rangés dans un dossier « crunch », "
+            "à l'intérieur du dossier choisi. Les masques ne suivent que sur les images qui ont "
+            "exactement la même taille.\n\nOn y va ?")
+        if rep != QMessageBox.StandardButton.Yes:
+            return
+        self.lot = Lot(fichiers, sortie, self.doc, ".png")
+        self.progres = QProgressDialog("C'est parti…", "Annuler", 0, len(fichiers), self)
+        self.progres.setWindowTitle("Traitement du dossier")
+        self.progres.setWindowModality(Qt.WindowModality.WindowModal)
+        self.progres.setMinimumDuration(0)
+        self.progres.setMinimumWidth(400)
+        self.progres.canceled.connect(lambda: setattr(self.lot, "annule", True))
+        self.t_export = time.perf_counter()
+        self.lot.progression.connect(self._progression)
+        self.lot.fini.connect(self._lot_fini)
+        self.lot.start()
+
+    def _lot_fini(self, sortie, ok, rates):
+        self.progres.reset()
+        texte = f"Et voilà ! {ok} image{'s' if ok > 1 else ''} traitée{'s' if ok > 1 else ''}."
+        if rates:
+            texte += f"\n{rates} n'ont pas pu être lues."
+        boite = QMessageBox(self)
+        boite.setWindowTitle("C'est fini")
+        boite.setIconPixmap(pixmap_crabe(3))
+        boite.setText(texte)
+        voir = boite.addButton(f"Voir dans {GESTIONNAIRE}", QMessageBox.ButtonRole.ActionRole)
+        boite.addButton("Cool", QMessageBox.ButtonRole.AcceptRole)
+        boite.exec()
+        if boite.clickedButton() is voir:
+            reveler(sortie)
 
     def _lancer_rendu(self):
         if self.src is None or self.lecture is not None:
             return
-        # Même image, mêmes réglages, même frame : l'aperçu affiché est déjà le bon
-        demande = (self._reglages_courants, id(self.src) if self.vinfo is None else self.vinfo["chemin"],
+        # Même document, même image, même frame : l'aperçu affiché est déjà le bon
+        demande = (self._version_doc, id(self.src) if self.vinfo is None else self.vinfo["chemin"],
                    self.frame)
         if demande == self._derniere_demande:
             return
         self._derniere_demande = demande
         self.etat.definir(calcul=True)
-        self.rendu.demander(self._reglages_courants, src=self.src if self.vinfo is None else None,
+        self.rendu.demander(self.doc, src=self.src if self.vinfo is None else None,
                             video_info=self.vinfo, frame=self.frame)
 
-    def _rendu_pret(self, out, src, ms, frame):
+    def _rendu_pret(self, out, base, src, ms, frame):
         if self.lecture is not None:
             return
         if self.vinfo is not None and frame != self.frame:
             return  # image dépassée
         self.src = src
-        self.vue.definir(out, src)
+        self._afficher(out, base)
         self._maj_info(out, f"{ms:.0f} ms")
+
+    def _afficher(self, out, base):
+        if self.base is None or self.base.shape != base.shape:
+            self.vue.taille_base = (base.shape[1], base.shape[0])
+        self.base = base
+        self._dernier_out = out
+        self.vue.definir(out, base)
 
     def _maj_info(self, out, fin):
         palette = self._reglages_courants.get("palette", [])
@@ -1419,15 +2315,15 @@ class Fenetre(QMainWindow):
         if self.lecture is not None:
             self.arreter_lecture()
             return
-        self.lecture = Lecture(self.vinfo, self.frame, lambda: self._reglages_courants)
+        self.lecture = Lecture(self.vinfo, self.frame, lambda: calques.copier_document(self.doc))
         self.lecture.image.connect(self._image_lue)
         self.lecture.start()
         self.b_lecture.setIcon(t.icone("pause", t.ENCRE))
 
-    def _image_lue(self, out, src, frame):
+    def _image_lue(self, out, base, src, frame):
         if self.lecture is None:
             return
-        self.vue.definir(out, src)
+        self._afficher(out, base)
         self.src = src
         self.frame = frame
         self.timeline.blockSignals(True)
@@ -1468,7 +2364,7 @@ class Fenetre(QMainWindow):
                        ";;Image PNG de la frame actuelle (*.png)")
             defaut = base + (".gif" if self.chemin.lower().endswith(".gif") else ".mp4")
         else:
-            filtres = "Image PNG (*.png)"
+            filtres = "Image PNG (*.png);;Image JPEG (*.jpg);;Image WebP (*.webp)"
             defaut = base + ".png"
         chemin, filtre = QFileDialog.getSaveFileName(self, "Exporter",
                                                      os.path.join(self._dossier(), defaut), filtres)
@@ -1478,7 +2374,7 @@ class Fenetre(QMainWindow):
         if not chemin.lower().endswith(ext):
             chemin = os.path.splitext(chemin)[0] + ext
         png = chemin.lower().endswith(".png")
-        self.export = Export(chemin, self.reglages(), src=self.src,
+        self.export = Export(chemin, self.doc, src=self.src,
                              vinfo=None if png else self.vinfo, frame=self.frame)
 
         self.progres = QProgressDialog("C'est parti…", "Annuler", 0, 100, self)
@@ -1548,9 +2444,13 @@ def auto_test(dossier):
     import traceback
     os.makedirs(dossier, exist_ok=True)
     journal = open(os.path.join(dossier, "resultat.txt"), "w", encoding="utf-8")
+    # La console Windows est en cp1252 : sans ça, un caractère spécial ferait planter le test
+    if sys.stdout is not None and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     def noter(m):
-        print(m, flush=True)
+        if sys.stdout is not None:
+            print(m, flush=True)
         journal.write(m + "\n")
         journal.flush()
 
@@ -1588,9 +2488,105 @@ def auto_test(dossier):
             noter(f"aperçu ok : {os.path.basename(chemin)} ({len(STYLES)} styles)")
         f.surprendre()
         f.annuler()
+
+        def rendu_a_jour():
+            f.vue.image = None
+            f._derniere_demande = None
+            f.minuteur.start()
+            attendre(lambda: f.vue.image is not None)
+
+        # Calques et masques, sur l'image fixe
+        f.charger(png)
+        rendu_a_jour()
+        f._appliquer_style("Game Boy")
+        f.nouveau_calque()
+        f._appliquer_style("Néon nuit")
+        f._debut_trait(True)
+        f._trait(20, 20, 200, 150)
+        f._fin_trait()
+        f._forme("rectangle", 10, 10, 120, 90, True)
+        f._forme("ellipse", 150, 50, 280, 180, False)
+        f._baguette(5, 5, True)
+        f._forme("degrade", 0, 0, 300, 0, True)
+        f._action_masque("inverser")
+        assert f._calque()["masque"] is not None
+        f.dupliquer_calque()
+        for mode in calques.FUSIONS:
+            f.cc["fusion"].definir(mode)
+            rendu_a_jour()
+        f.cc["source"].definir(calques.SOURCES[1])
+        f.cc["adoucir"].definir(40)
+        f.cc["opacite"].definir(60)
+        rendu_a_jour()
+        f.deplacer_calque(-1)
+        f.basculer_visibilite(0)
+        f.supprimer_calque()
+        noter(f"calques ok : {len(f.doc['calques'])} calques, {len(calques.FUSIONS)} modes de fusion, "
+              "pinceau, formes, baguette, dégradé")
+        # Tous les nouveaux effets, un par un
+        for cle, v in (("peinture", 60), ("mosaique_hex", 10), ("ascii", 8), ("contours_neon", 60),
+                       ("echos", 50), ("dispersion", 50), ("flou_mouvement", 50), ("flou_zoom", 50),
+                       ("entrelacement", 50), ("pellicule", 50), ("clarte", 50), ("vibrance", 50),
+                       ("ombres", 40), ("noir", 20), ("debruitage", 60)):
+            f.c[cle].definir(v)
+            rendu_a_jour()
+            f.c[cle].definir(moteur.REGLAGES_DEFAUT[cle])
+        f.c["algorithme"].definir("Quadrichromie (CMJN)")
+        rendu_a_jour()
+        noter("effets ok : stylisation, retouche, glitch, optique, écran, quadrichromie")
+        # Géométrie, puis annuler
+        f._geometrie(("rotation", 90))
+        f._geometrie(("miroir_h",))
+        f._recadrer(10, 10, 150, 110)
+        rendu_a_jour()
+        assert f.base.shape[:2] == (100, 140), f.base.shape
+        assert all(c["masque"] is None or c["masque"].shape == (100, 140) for c in f.doc["calques"])
+        f.annuler()
+        assert f.base.shape[:2] == (300, 200), f.base.shape
+        f.retablir()
+        noter("géométrie ok : rotation, miroir, recadrage, annuler / rétablir")
+        # Projet : enregistrer puis rouvrir
+        projet = os.path.join(dossier, "projet.crunch")
+        f.chemin_projet = projet
+        f.enregistrer_projet()
+        avant = [(c["nom"], c["fusion"], c["opacite"]) for c in f.doc["calques"]]
+        f.charger(png)
+        f.charger(projet)
+        apres = [(c["nom"], c["fusion"], c["opacite"]) for c in f.doc["calques"]]
+        assert avant == apres, (avant, apres)
+        rendu_a_jour()
+        noter(f"projet ok : {os.path.getsize(projet) // 1024} Ko, {len(apres)} calques retrouvés")
+        for ext in (".png", ".jpg", ".webp"):
+            sortie = os.path.join(dossier, "calques" + ext)
+            e = Export(sortie, f.doc, src=f.src)
+            e.start()
+            attendre(lambda: e.isFinished(), 120)
+            assert os.path.getsize(sortie) > 0
+        noter("export des calques ok : PNG, JPEG, WebP")
+        # Traitement par lots
+        lot_dossier = os.path.join(dossier, "lot")
+        os.makedirs(lot_dossier, exist_ok=True)
+        for i, taille in enumerate(((120, 90), (200, 300))):
+            Image.fromarray((np.random.default_rng(i).random((taille[1], taille[0], 3)) * 255)
+                            .astype(np.uint8)).save(os.path.join(lot_dossier, f"img{i}.png"))
+        fichiers = [os.path.join(lot_dossier, n) for n in ("img0.png", "img1.png")]
+        lot = Lot(fichiers, os.path.join(lot_dossier, "crunch"), f.doc, ".png")
+        bilan = []
+        lot.fini.connect(lambda *a: bilan.append(a))
+        lot.start()
+        attendre(lambda: lot.isFinished(), 120)
+        app.processEvents()
+        assert bilan and bilan[0][1] == 2 and bilan[0][2] == 0, bilan
+        noter("lot ok : 2 images de tailles différentes")
+
+        # La vidéo, avec plusieurs calques
+        f.charger(mp4)
+        f.nouveau_calque()
+        f._forme("rectangle", 0, 0, 160, 240, True)
+        rendu_a_jour()
         for ext in (".mp4", ".gif", ".mov", ".png"):
             sortie = os.path.join(dossier, "export" + ext)
-            e = Export(sortie, f.reglages(), src=f.src, vinfo=None if ext == ".png" else f.vinfo)
+            e = Export(sortie, f.doc, src=f.src, vinfo=None if ext == ".png" else f.vinfo)
             erreurs = []
             e.erreur.connect(erreurs.append)
             e.start()

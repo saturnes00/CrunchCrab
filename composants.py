@@ -573,3 +573,143 @@ class Galerie(QWidget):
             if v.actif != (n == nom):
                 v.actif = n == nom
                 v.update()
+
+
+# ---------------------------------------------------------------------------
+# Pile de calques
+# ---------------------------------------------------------------------------
+
+class ListeCalques(QWidget):
+    """La pile des calques, le plus haut en premier (comme dans les logiciels de dessin).
+
+    Clic : choisir le calque à régler. Clic sur l'œil : le masquer.
+    Double-clic sur le nom : le renommer."""
+    choisi = Signal(int)
+    visibilite = Signal(int)
+    renomme = Signal(int, str)
+
+    HAUTEUR = 42
+
+    def __init__(self):
+        super().__init__()
+        self.calques = []      # [(nom, visible, miniature QImage ou None, détail)]
+        self.actif = 0
+        self._survol = -1
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def definir(self, calques, actif):
+        self.calques = list(calques)
+        self.actif = actif
+        self.setFixedHeight(max(1, len(self.calques)) * self.HAUTEUR + 8)
+        self.update()
+
+    def _index_en(self, y):
+        rang = int((y - 4) // self.HAUTEUR)
+        if 0 <= rang < len(self.calques):
+            return len(self.calques) - 1 - rang  # affichés du haut vers le bas
+        return -1
+
+    def _rect(self, i):
+        rang = len(self.calques) - 1 - i
+        return QRectF(MARGE - 6, 4 + rang * self.HAUTEUR, self.width() - 2 * MARGE + 12,
+                      self.HAUTEUR - 4)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for i, (nom, visible, mini, detail) in enumerate(self.calques):
+            r = self._rect(i)
+            actif = i == self.actif
+            p.setPen(QPen(t.degrade(r), 1.5) if actif else QPen(QColor(t.BORD), 1))
+            p.setBrush(QColor(t.CHAMP_SURVOL if actif or i == self._survol else t.CHAMP))
+            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 9, 9)
+            # L'œil
+            oeil = t.pixmap_icone("oeil" if visible else "oeil_ferme",
+                                  t.TEXTE if visible else t.TRES_DISCRET, 15)
+            p.drawPixmap(QPointF(r.left() + 10, r.center().y() - 7.5), oeil)
+            # La miniature du masque (blanc = l'effet s'applique)
+            m = QRectF(r.left() + 34, r.center().y() - 12, 24, 24)
+            p.setPen(QPen(QColor(t.BORD_FORT), 1))
+            if mini is not None:
+                p.drawImage(m, mini)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+            else:
+                p.setBrush(QColor(t.TEXTE))
+            p.drawRoundedRect(m, 4, 4)
+            # Nom et détail
+            p.setPen(QColor(t.TEXTE if visible else t.DISCRET))
+            f = p.font()
+            f.setPixelSize(12)
+            f.setBold(actif)
+            p.setFont(f)
+            zone = QRectF(r.left() + 66, r.top(), r.width() - 70, r.height() / 2 + 2)
+            p.drawText(zone, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft,
+                       p.fontMetrics().elidedText(nom, Qt.TextElideMode.ElideRight, int(zone.width())))
+            p.setFont(t.police_mono(10))
+            p.setPen(QColor(t.DISCRET))
+            p.drawText(QRectF(r.left() + 66, r.center().y() + 1, r.width() - 74, r.height() / 2),
+                       Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft, detail)
+
+    def mousePressEvent(self, e):
+        i = self._index_en(e.position().y())
+        if i < 0 or e.button() != Qt.MouseButton.LeftButton:
+            return
+        if e.position().x() < self._rect(i).left() + 30:
+            self.visibilite.emit(i)
+        else:
+            self.choisi.emit(i)
+
+    def mouseDoubleClickEvent(self, e):
+        i = self._index_en(e.position().y())
+        if i < 0 or e.position().x() < self._rect(i).left() + 30:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        nom, ok = QInputDialog.getText(self, "Renommer le calque", "Nom du calque :",
+                                       text=self.calques[i][0])
+        if ok and nom.strip():
+            self.renomme.emit(i, nom.strip())
+
+    def mouseMoveEvent(self, e):
+        i = self._index_en(e.position().y())
+        if i != self._survol:
+            self._survol = i
+            self.update()
+
+    def leaveEvent(self, _):
+        self._survol = -1
+        self.update()
+
+
+class MiniCurseur(QWidget):
+    """Petit réglage compact pour la barre d'outils : nom, glissière, valeur."""
+    change = Signal()
+
+    def __init__(self, nom, mini, maxi, defaut, suffixe="", largeur=96):
+        super().__init__()
+        self.suffixe = suffixe
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        e = QLabel(nom)
+        e.setObjectName("option")
+        self.slider = Glissiere(mini, maxi, defaut)
+        self.slider.setFixedWidth(largeur)
+        self.val = QLabel()
+        self.val.setObjectName("info")
+        self.val.setMinimumWidth(42)
+        lay.addWidget(e)
+        lay.addWidget(self.slider)
+        lay.addWidget(self.val)
+        self.slider.valueChanged.connect(self._maj)
+        self._maj()
+
+    def _maj(self):
+        self.val.setText(f"{self.slider.value()}{self.suffixe}")
+        self.change.emit()
+
+    def valeur(self):
+        return self.slider.value()
+
+    def definir(self, v):
+        self.slider.setValue(int(v))

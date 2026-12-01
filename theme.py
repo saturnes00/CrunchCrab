@@ -152,6 +152,16 @@ QPushButton#lecture {{ background: {QSS_DEGRADE}; border: none; border-radius: 1
                        min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; padding: 0; }}
 
 QWidget#groupe {{ background: {CHAMP}; border: 1px solid {BORD}; border-radius: 9px; }}
+QPushButton#outil {{ background: transparent; border: 1px solid transparent; border-radius: 8px;
+                     padding: 5px; min-width: 20px; }}
+QPushButton#outil:hover {{ background: {CHAMP_SURVOL}; }}
+QPushButton#outil:checked {{ background: {QSS_DEGRADE}; border: none; }}
+QPushButton#petit {{ background: {CHAMP}; border: 1px solid {BORD}; border-radius: 8px; padding: 4px 9px;
+                     font-size: 11.5px; }}
+QPushButton#petit:hover {{ background: {CHAMP_SURVOL}; border-color: {BORD_FORT}; }}
+QPushButton#petit:checked {{ background: rgba(255, 91, 58, 0.14); border-color: {ACCENT};
+                             color: {ACCENT_CLAIR}; }}
+QLabel#option {{ color: {DISCRET}; font-size: 11.5px; }}
 
 QComboBox {{
     background: {CHAMP}; border: 1px solid {BORD}; border-radius: 9px; padding: 6px 10px;
@@ -208,6 +218,43 @@ _ICONES = {
     "droite": '<path d="m9 6 6 6-6 6"/>',
     "gauche": '<path d="m15 6-6 6 6 6"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
+    # Outils de l'aperçu
+    "main": ('<path d="M18 11V6a2 2 0 0 0-4 0v5"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/>'
+             '<path d="M10 10.5V6a2 2 0 0 0-4 0v8"/>'
+             '<path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6'
+             'a2 2 0 0 1 2.83-2.82L7 15"/>'),
+    "pinceau": ('<path d="m9.06 11.9 8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08"/>'
+                '<path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 '
+                '4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z"/>'),
+    "gomme": ('<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4'
+              'L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/>'),
+    "rectangle": '<rect x="4" y="5" width="16" height="14" rx="1.5" stroke-dasharray="3 2.4"/>',
+    "ellipse": '<ellipse cx="12" cy="12" rx="9" ry="7" stroke-dasharray="3 2.4"/>',
+    "degrade": ('<rect x="3" y="3" width="18" height="18" rx="3"/>'
+                '<g fill="@" stroke="none"><rect x="6" y="6" width="3" height="12" rx="1"/>'
+                '<rect x="11" y="6" width="2" height="12" rx="1" opacity=".6"/>'
+                '<rect x="15" y="6" width="1.4" height="12" rx=".7" opacity=".3"/></g>'),
+    "baguette": ('<path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 '
+                 '1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/>'
+                 '<path d="m14 7 3 3"/><path d="M5 6v4M19 14v4M10 2v2M7 8H3M21 16h-4M11 3H9"/>'),
+    "recadrer": '<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',
+    "rotation": '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+    "miroir": '<path d="M12 3v18"/><path d="M8 7 3 12l5 5z"/><path d="M16 7l5 5-5 5z"/>',
+    # Calques
+    "calques": ('<path d="m12 2 9 4.5-9 4.5-9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/>'
+                '<path d="m3 16.5 9 4.5 9-4.5"/>'),
+    "oeil": '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    "oeil_ferme": ('<path d="M9.9 4.24A9 9 0 0 1 12 4c6.4 0 10 8 10 8a18 18 0 0 1-2.16 3.19"/>'
+                   '<path d="M6.6 6.6A18 18 0 0 0 2 12s3.6 8 10 8a9.7 9.7 0 0 0 5.4-1.6"/>'
+                   '<path d="M2 2l20 20"/>'),
+    "haut": '<path d="m6 15 6-6 6 6"/>',
+    "poubelle": ('<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>'
+                 '<path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>'),
+    "dupliquer": ('<rect x="8" y="8" width="13" height="13" rx="2"/>'
+                  '<path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/>'),
+    "masque": ('<rect x="3" y="3" width="18" height="18" rx="3"/>'
+               '<path d="M12 3v18" /><path d="M12 3h6a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3h-6z" fill="@"/>'),
+    "inverser": ('<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="@"/>'),
 }
 
 

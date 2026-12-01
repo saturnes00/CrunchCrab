@@ -5,7 +5,7 @@
 <h1 align="center">Crunch Crab</h1>
 
 <p align="center">
-  Tramage, glitch et effets rétro pour tes images, GIF et vidéos.<br>
+  Tramage, glitch et effets rétro pour tes images, GIF et vidéos, avec calques et masques.<br>
   Gratuit, open source, sur macOS, Windows et Linux.
 </p>
 <p align="center">
@@ -52,37 +52,67 @@ Le tout premier lancement prend quelques secondes de plus : le moteur se compile
 ## Aperçu
 
 <p align="center">
-  <img src="docs/capture.png" alt="L'interface de Crunch Crab avec la comparaison avant / après">
+  <img src="docs/capture.png" alt="L'interface de Crunch Crab : deux calques, un fond en quadrichromie et le visage du chat en néon">
 </p>
 
 <p align="center">
   <img src="docs/styles.png" alt="Neuf des styles prêts à l'emploi">
 </p>
 
+<p align="center">
+  <img src="docs/styles-2.png" alt="Neuf des nouveaux styles de la version 2 : ASCII, néon, quadrichromie, peinture…">
+</p>
+
+## Travailler dans le détail
+
+Depuis la version 2, Crunch Crab n'applique plus forcément un seul look à toute l'image : tu empiles des **calques**, et chacun a un **masque** qui dit où il s'applique.
+
+<p align="center">
+  <img src="docs/calques.png" alt="L'original, le masque peint autour du visage, et le résultat : un fond Game Boy avec le visage en néon">
+</p>
+
+- **Calques** : chacun a son propre look complet, une opacité et un mode de fusion (Produit, Écran, Incrustation, Lumière douce, Couleur, Luminosité…). Un calque peut partir de l'image d'origine ou du résultat des calques du dessous, pour enchaîner les effets.
+- **Outils de masque**, au-dessus de l'image : pinceau et gomme (taille, dureté), rectangle, ellipse, dégradé, baguette magique (par couleur, avec tolérance). ⌥ Alt inverse l'outil, Maj fait des carrés et des cercles. Le masque peut être adouci, inversé, vidé, et s'affiche en rose sur l'image (M).
+- **Précision** : zoom jusqu'à 32×, grille de pixels à partir de 8×, position et couleur du pixel sous la souris.
+- **Image** : recadrage, rotations, miroirs. Les masques suivent.
+- **Projets `.crunch`** : tout ton travail (calques, masques, recadrage) dans un seul fichier, qui contient aussi l'image.
+- **Par lots** : *Fichier → Appliquer à tout un dossier* traite des dizaines d'images d'un coup.
+- Tout s'annule (⌘Z), même un coup de pinceau ou un recadrage.
+
 ## Ce qu'elle sait faire
 
-- **25 méthodes de tramage** : Floyd-Steinberg, Atkinson, Shiau-Fan, Jarvis, Stucki, Bayer, bruit bleu, trames en points, lignes, croix, vagues, demi-teinte façon journal…
-- **21 palettes** (Game Boy, PICO-8, Commodore 64, ZX Spectrum, Macintosh II, CGA, néon, risographie…) + niveaux de gris, palette tirée de ton image, ou ta propre palette
-- **Retouche** : luminosité, contraste, gamma, saturation, teinte, température, flou, netteté, encrage des contours
+- **26 méthodes de tramage** : Floyd-Steinberg, Atkinson, Shiau-Fan, Jarvis, Stucki, Bayer, bruit bleu, trames en points, lignes, croix, vagues, demi-teinte façon journal, **quadrichromie CMJN** (quatre encres, chacune avec son angle, comme une vraie imprimerie)…
+- **25 palettes** (Game Boy, PICO-8, Commodore 64, ZX Spectrum, Macintosh II, CGA, néon, risographie, thermique, cyanotype…) + niveaux de gris, palette tirée de ton image, ou ta propre palette
+- **Retouche** : niveaux (point noir, point blanc), ombres et hautes lumières, luminosité, contraste, gamma, saturation, vibrance, clarté, teinte, température, réduction du bruit, flou, netteté, encrage des contours
+- **Stylisation** : peinture (filtre de Kuwahara), mosaïque hexagonale, **art ASCII**, contours néon
 - **Déformations** : miroir et kaléidoscope, ondulation, tri de pixels
-- **Glitch** : tranches décalées, blocs corrompus, lignes étirées, figé ou animé
-- **Optique** : aberration chromatique, décalage RVB, bavure VHS, lueur, fuite de lumière
-- **Écran** : artefacts JPEG, postérisation, bande VHS, lignes CRT, grille de phosphore, courbure, vignette, grain
-- **18 styles tout prêts**, présentés en galerie avec des miniatures calculées sur ton image, un bouton *Surprends-moi*, annuler / rétablir, comparaison avant / après
+- **Glitch** : tranches décalées, blocs corrompus, lignes étirées, échos fantômes, désintégration, figé ou animé
+- **Optique** : aberration chromatique, décalage RVB, bavure VHS, lueur, fuite de lumière, flou de mouvement, flou radial
+- **Écran** : artefacts JPEG, postérisation, bande VHS, lignes CRT, grille de phosphore, courbure, vignette, grain, entrelacement, vieille pellicule
+- **28 styles tout prêts**, présentés en galerie avec des miniatures calculées sur ton image, un bouton *Surprends-moi*, annuler / rétablir, comparaison avant / après
 - **Chaque réglage est expliqué** par une petite phrase, et des flèches ‹ › font défiler méthodes et palettes
-- **Vidéo** : aperçu en temps réel, export **MP4** (avec le son), **GIF** animé, **MOV ProRes** ; et **PNG** pour les images
+- **Vidéo** : aperçu en temps réel (calques et masques compris), export **MP4** (avec le son), **GIF** animé, **MOV ProRes** ; et **PNG**, **JPEG** ou **WebP** pour les images
 
 ## Raccourcis
 
 | | macOS | Windows / Linux |
 |---|---|---|
 | Ouvrir / exporter | ⌘O / ⌘E | Ctrl+O / Ctrl+E |
+| Enregistrer le projet | ⌘S | Ctrl+S |
+| Appliquer à tout un dossier | ⇧⌘E | Ctrl+Maj+E |
 | Annuler / rétablir | ⌘Z / ⇧⌘Z | Ctrl+Z / Ctrl+Maj+Z |
-| Enregistrer / charger un style | ⌘S / ⌘L | Ctrl+S / Ctrl+L |
+| Enregistrer / charger un style | ⌥⌘S / ⌘L | Ctrl+Alt+S / Ctrl+L |
+| Nouveau calque / dupliquer | ⇧⌘N / ⌘J | Ctrl+Maj+N / Ctrl+J |
+| Main · Pinceau · Gomme | H · B · E | H · B · E |
+| Rectangle · Ellipse · Dégradé | U · O · G | U · O · G |
+| Baguette magique · Recadrer | W · K | W · K |
+| Taille du pinceau | [ ] | [ ] |
+| Voir le masque · l'inverser | M · I | M · I |
+| Rotation à droite / à gauche | ⌘] / ⌘[ | Ctrl+] / Ctrl+[ |
 | Surprends-moi | R | R |
 | Comparer avant / après | C | C |
 | Lecture / pause | Espace | Espace |
-| Zoom | pincer, ⌘0 / ⌘1 / ⌘2 | Ctrl + molette, Ctrl+0 / 1 / 2 |
+| Zoom | pincer, ⌘0 / ⌘1 / ⌘2 / ⌘8 | Ctrl + molette, Ctrl+0 / 1 / 2 / 8 |
 
 Double-clic sur un réglage : il revient à sa valeur de départ.
 
@@ -107,10 +137,12 @@ Sur macOS, `./creer_app.sh` crée aussi un raccourci dans *Applications* qui lan
 | Fichier | Rôle |
 |---|---|
 | `moteur.py` | Le cœur : tramage, palettes et effets. Les boucles pixel par pixel sont compilées avec [Numba](https://numba.pydata.org), c'est ce qui rend l'aperçu instantané. Les calculs indépendants ligne par ligne sont répartis sur tous les cœurs du processeur. |
+| `calques.py` | Les calques et les masques : modes de fusion, pinceau, baguette magique, rotations et recadrage, fichiers projet `.crunch`. Les effets de chaque calque sont gardés en cache : quand tu peins un masque, seul le mélange final est recalculé. |
 | `video.py` | Lecture et écriture des vidéos et GIF avec ffmpeg. |
 | `app.py` | L'interface ([PySide6 / Qt](https://doc.qt.io/qtforpython-6/)) : aperçu, galerie de styles, fenêtre. |
 | `theme.py` | La direction artistique : couleurs, dégradé, polices, feuille de style et icônes. |
 | `composants.py` | Les éléments du panneau : curseurs en bargraphe, interrupteurs, sections, galerie. |
+| `outils/` | `icones.py` dessine l'icône, `demo.py` fabrique les images de cette page. |
 | `crunchcrab.spec` | La recette [PyInstaller](https://pyinstaller.org) pour fabriquer l'app. |
 | `.github/workflows/` | GitHub construit et teste l'app sur les 3 systèmes à chaque mise à jour, puis publie les versions. |
 
