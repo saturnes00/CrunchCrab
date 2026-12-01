@@ -7,9 +7,12 @@ set -e
 cd "$(dirname "$0")"
 DOSSIER="$(pwd)"
 APP="$HOME/Applications/Crunch Crab.app"
+# Python du venv s'il existe, sinon celui du système
+PY="$DOSSIER/.venv/bin/python"
+[ -x "$PY" ] || PY="$(command -v python3)"
 
 # 1. Icônes (png, ico, icns) dessinées par le moteur lui-même
-.venv/bin/python outils/icones.py
+"$PY" outils/icones.py
 
 # 2. Le paquet .app : un simple dossier avec une structure précise
 rm -rf "$APP"
@@ -33,10 +36,14 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+# Sur Apple Silicon, on force arm64 : lancé depuis le Finder, un Python « universel »
+# peut sinon démarrer en mode Intel (Rosetta) et ne plus trouver numpy.
+ARCH=""
+[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ] && ARCH="arch -arm64"
 cat > "$APP/Contents/MacOS/CrunchCrab" <<EOF
 #!/bin/bash
 export PATH="/opt/homebrew/bin:/usr/local/bin:\$PATH"
-exec "$DOSSIER/.venv/bin/python" "$DOSSIER/app.py" "\$@" 2>>"$DOSSIER/erreurs.log"
+exec $ARCH "$PY" "$DOSSIER/app.py" "\$@" 2>>"$DOSSIER/erreurs.log"
 EOF
 chmod +x "$APP/Contents/MacOS/CrunchCrab"
 touch "$APP"
