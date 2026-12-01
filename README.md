@@ -60,12 +60,12 @@ Le tout premier lancement prend quelques secondes de plus : le moteur se compile
 </p>
 
 <p align="center">
-  <img src="docs/styles-2.png" alt="Neuf des nouveaux styles de la version 2 : ASCII, néon, quadrichromie, peinture…">
+  <img src="docs/styles-2.png" alt="Neuf des nouveaux styles de la version 1.2.1 : ASCII, néon, quadrichromie, peinture…">
 </p>
 
 ## Travailler dans le détail
 
-Depuis la version 2, Crunch Crab n'applique plus forcément un seul look à toute l'image : tu empiles des **calques**, et chacun a un **masque** qui dit où il s'applique.
+Depuis la version 1.2.1, Crunch Crab n'applique plus forcément un seul look à toute l'image : tu empiles des **calques**, et chacun a un **masque** qui dit où il s'applique.
 
 <p align="center">
   <img src="docs/calques.png" alt="L'original, le masque peint autour du visage, et le résultat : un fond Game Boy avec le visage en néon">

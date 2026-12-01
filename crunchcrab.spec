@@ -6,7 +6,7 @@ import sys
 
 MAC = sys.platform == "darwin"
 WINDOWS = sys.platform.startswith("win")
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 a = Analysis(
     ["app.py"],

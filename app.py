@@ -39,7 +39,7 @@ from composants import (Curseur, Galerie, Interrupteur, Liste, ListeCalques, Min
 
 DOSSIER = t.DOSSIER
 NOM = "Crunch Crab"
-VERSION = "2.0.0"
+VERSION = "1.2.1"
 MAC = t.MAC
 WINDOWS = t.WINDOWS
 
